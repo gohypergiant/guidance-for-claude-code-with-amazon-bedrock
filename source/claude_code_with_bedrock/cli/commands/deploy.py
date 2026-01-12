@@ -341,7 +341,7 @@ class DeployCommand(Command):
             # Deploy based on stack type
             if stack_type == "auth":
                 # Select template based on provider type
-                provider_type = profile.provider_type or "okta"
+                provider_type = profile.provider_type or "azure"
                 template_map = {
                     "okta": "bedrock-auth-okta.yaml",
                     "auth0": "bedrock-auth-auth0.yaml",
@@ -558,31 +558,85 @@ class DeployCommand(Command):
                         ["CAPABILITY_NAMED_IAM"],
                         task_description="Deploying presigned S3 distribution stack...",
                     )
+            ## Comment out to use custom networking template
+            # elif stack_type == "networking":
+            #     template = project_root / "deployment" / "infrastructure" / "networking.yaml"
+            #     stack_name = profile.stack_names.get("networking", f"{profile.identity_pool_name}-networking")
+            #     vpc_config = profile.monitoring_config or {}
 
+            #     params = [
+            #         f"VpcCidr={vpc_config.get('vpc_cidr', '10.0.0.0/16')}",
+            #         f"PublicSubnet1Cidr={vpc_config.get('subnet1_cidr', '10.0.1.0/24')}",
+            #         f"PublicSubnet2Cidr={vpc_config.get('subnet2_cidr', '10.0.2.0/24')}",
+            #     ]
+            #     return deploy_with_cf(
+            #         template, stack_name, params, task_description="Deploying networking infrastructure..."
+            #     )
+
+            # Custom network template that connects to a transit gateway attachment instead
             elif stack_type == "networking":
-                template = project_root / "deployment" / "infrastructure" / "networking.yaml"
+                template = project_root / "deployment" / "infrastructure" / "networking-tgw.yaml"
                 stack_name = profile.stack_names.get("networking", f"{profile.identity_pool_name}-networking")
-                vpc_config = profile.monitoring_config or {}
-
+                monitoring_cfg = profile.monitoring_config or {}
+                vpc_config = monitoring_cfg.get("vpc_config", {})
                 params = [
-                    f"VpcCidr={vpc_config.get('vpc_cidr', '10.0.0.0/16')}",
-                    f"PublicSubnet1Cidr={vpc_config.get('subnet1_cidr', '10.0.1.0/24')}",
-                    f"PublicSubnet2Cidr={vpc_config.get('subnet2_cidr', '10.0.2.0/24')}",
+                    f"TransitGatewayId={vpc_config.get('transit_gateway_id', '')}",
+                    f"TgwDestinationCidr={vpc_config.get('tgw_destination_cidr', '0.0.0.0/0')}",
+                    f"IpamPoolId={vpc_config.get('ipam_pool_id', '')}",
                 ]
                 return deploy_with_cf(
                     template, stack_name, params, task_description="Deploying networking infrastructure..."
                 )
-
             elif stack_type == "s3bucket":
                 template = project_root / "deployment" / "infrastructure" / "s3bucket.yaml"
                 stack_name = profile.stack_names.get("networking", f"{profile.identity_pool_name}-s3bucket")
                 params = []
                 return deploy_with_cf(template, stack_name, params, task_description="Deploying S3 Bucket...")
+            ## Comment out to use custom template
+            # elif stack_type == "monitoring":
+            #     # Ensure ECS service linked role exists before deploying
+            #     self._ensure_ecs_service_linked_role(console)
+
+            #     template = project_root / "deployment" / "infrastructure" / "otel-collector.yaml"
+            #     stack_name = profile.stack_names.get("monitoring", f"{profile.identity_pool_name}-otel-collector")
+            #     params = []
+            #     vpc_config = profile.monitoring_config or {}
+
+            #     if not vpc_config.get("create_vpc", True):
+            #         params.append(f"VpcId={vpc_config.get('vpc_id', '')}")
+            #         subnet_ids = ",".join(vpc_config.get("subnet_ids", []))
+            #         params.append(f"SubnetIds={subnet_ids}")
+            #     else:
+            #         # Get VPC outputs from networking stack
+            #         networking_stack_name = profile.stack_names.get(
+            #             "networking", f"{profile.identity_pool_name}-networking"
+            #         )
+            #         networking_outputs = get_stack_outputs(networking_stack_name, profile.aws_region)
+
+            #         if networking_outputs:
+            #             vpc_id = networking_outputs.get("VpcId", "")
+            #             subnet_ids = networking_outputs.get("SubnetIds", "")
+            #             if vpc_id:
+            #                 params.append(f"VpcId={vpc_id}")
+            #             if subnet_ids:
+            #                 params.append(f"SubnetIds={subnet_ids}")
+
+            #     # Add HTTPS domain parameters if configured
+            #     monitoring_config = getattr(profile, "monitoring_config", {})
+            #     if monitoring_config.get("custom_domain"):
+            #         params.append(f"CustomDomainName={monitoring_config['custom_domain']}")
+            #         params.append(f"HostedZoneId={monitoring_config['hosted_zone_id']}")
+
+            #     console.print(f"[dim]Using parameters: {params}[/dim]")
+            #     return deploy_with_cf(
+            #         template, stack_name, params, task_description="Deploying monitoring collector..."
+            #     )
+            # Custom template that connects to a transit gateway attachment instead
             elif stack_type == "monitoring":
                 # Ensure ECS service linked role exists before deploying
                 self._ensure_ecs_service_linked_role(console)
 
-                template = project_root / "deployment" / "infrastructure" / "otel-collector.yaml"
+                template = project_root / "deployment" / "infrastructure" / "otel-collector-tgw.yaml"
                 stack_name = profile.stack_names.get("monitoring", f"{profile.identity_pool_name}-otel-collector")
                 params = []
                 vpc_config = profile.monitoring_config or {}
@@ -616,7 +670,6 @@ class DeployCommand(Command):
                 return deploy_with_cf(
                     template, stack_name, params, task_description="Deploying monitoring collector..."
                 )
-
             elif stack_type == "dashboard":
                 template = project_root / "deployment" / "infrastructure" / "claude-code-dashboard.yaml"
                 stack_name = profile.stack_names.get("dashboard", f"{profile.identity_pool_name}-dashboard")
@@ -711,17 +764,22 @@ class DeployCommand(Command):
                     console.print("Run: [cyan]ccwb deploy dashboard[/cyan]")
                     return 1
 
-                # Get S3 bucket from networking stack for packaging
-                networking_stack = profile.stack_names.get("networking", f"{profile.identity_pool_name}-networking")
-                networking_outputs = get_stack_outputs(networking_stack, profile.aws_region)
+                # THIS IS WRONG
+                # # Get S3 bucket from networking stack for packaging
+                # networking_stack = profile.stack_names.get("networking", f"{profile.identity_pool_name}-networking")
+                # networking_outputs = get_stack_outputs(networking_stack, profile.aws_region)
 
-                if not networking_outputs or not networking_outputs.get("CfnArtifactsBucket"):
-                    console.print(f"[red]Could not get S3 bucket from networking stack {networking_stack}[/red]")
+                # Get S3 bucket from s3 stack for packaging
+                s3bucket_stack = profile.stack_names.get("s3bucket", f"{profile.identity_pool_name}-s3bucket")
+                s3bucket_outputs = get_stack_outputs(s3bucket_stack, profile.aws_region)
+
+                if not s3bucket_outputs or not s3bucket_outputs.get("CfnArtifactsBucket"):
+                    console.print(f"[red]Could not get S3 bucket from networking stack {s3bucket_stack}[/red]")
                     console.print("[yellow]The networking stack must be deployed first.[/yellow]")
                     console.print("Run: [cyan]ccwb deploy networking[/cyan]")
                     return 1
 
-                s3_bucket = networking_outputs["CfnArtifactsBucket"]
+                s3_bucket = s3bucket_outputs["CfnArtifactsBucket"]
 
                 # Build parameters
                 monthly_limit = getattr(profile, "monthly_token_limit", 225000000)

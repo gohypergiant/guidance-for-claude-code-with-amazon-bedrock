@@ -1,0 +1,132 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: '( SO9610 )  Networking infrastructure for Claude Code OTEL collector - VPC, subnets, and routing'
+
+Parameters:
+  TransitGatewayId:
+    Type: String
+    Description: The ID of the Transit Gateway to attach this VPC to.
+  TgwDestinationCidr:
+    Type: String
+    Default: 0.0.0.0/0
+    Description: CIDR to route to the Transit Gateway (use 0.0.0.0/0 or specific CIDRs).
+  IpamPoolId:
+    Type: String
+    Description: The ID of the IPv4 IPAM Pool to use for CIDR allocation.
+
+Resources:
+  # VPC Resources
+  VPC:
+    Type: AWS::EC2::VPC
+    Properties:
+      Ipv4IpamPoolId: !Ref IpamPoolId
+      Ipv4NetmaskLength: 23
+      EnableDnsHostnames: true
+      EnableDnsSupport: true
+      Tags:
+        - Key: Name
+          Value: claude-code-otel-vpc
+
+  PrivateSubnet1:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref VPC
+      AvailabilityZone: !Select [0, !GetAZs '']
+      CidrBlock:
+        !Select
+          - 0
+          - !Cidr
+            - !GetAtt VPC.CidrBlock
+            - 2
+            - 8
+      Tags:
+        - Key: Name
+          Value: claude-code-otel-private-1
+
+  PrivateSubnet2:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref VPC
+      AvailabilityZone: !Select [1, !GetAZs '']
+      CidrBlock:
+        !Select
+          - 1
+          - !Cidr
+            - !GetAtt VPC.CidrBlock
+            - 2
+            - 8
+      Tags:
+        - Key: Name
+          Value: claude-code-otel-private-2
+  
+  TransitGatewayAttachment:
+    Type: AWS::EC2::TransitGatewayVpcAttachment
+    Properties:
+      TransitGatewayId: !Ref TransitGatewayId
+      VpcId: !Ref VPC
+      SubnetIds:
+        - !Ref PrivateSubnet1
+        - !Ref PrivateSubnet2
+      Options:
+        DnsSupport: enable
+      Tags:
+        - Key: Name
+          Value: claude-code-otel-tgw-attachment
+
+  PrivateRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref VPC
+      Tags:
+        - Key: Name
+          Value: claude-code-otel-private-rt
+
+  RouteToTransitGateway:
+    Type: AWS::EC2::Route
+    DependsOn: TransitGatewayAttachment
+    Properties:
+      RouteTableId: !Ref PrivateRouteTable
+      DestinationCidrBlock: !Ref TgwDestinationCidr
+      TransitGatewayId: !Ref TransitGatewayId
+
+  PrivateSubnet1RouteTableAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      RouteTableId: !Ref PrivateRouteTable
+      SubnetId: !Ref PrivateSubnet1
+
+  PrivateSubnet2RouteTableAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      RouteTableId: !Ref PrivateRouteTable
+      SubnetId: !Ref PrivateSubnet2
+
+Outputs:
+  VpcId:
+    Description: The ID of the VPC
+    Value: !Ref VPC
+    Export:
+      Name: !Sub "${AWS::StackName}-VpcId"
+
+  PrivateSubnet1:
+    Description: The ID of the private subnet 1
+    Value: !Ref PrivateSubnet1
+    Export:
+      Name: !Sub "${AWS::StackName}-PrivateSubnet1"
+
+  PrivateSubnet2:
+    Description: The ID of the private subnet 2
+    Value: !Ref PrivateSubnet2
+    Export:
+      Name: !Sub "${AWS::StackName}-PrivateSubnet2"
+
+  SubnetIds:
+    Description: Comma-separated list of subnet IDs
+    Value: !Join [",", [!Ref PrivateSubnet1, !Ref PrivateSubnet2]]
+    Export:
+      Name: !Sub "${AWS::StackName}-SubnetIds"
+
+  TransitGatewayAttachmentId:
+    Description: The TGW VPC Attachment ID
+    Value: !Ref TransitGatewayAttachment
+    Export:
+      Name: !Sub "${AWS::StackName}-TransitGatewayAttachmentId"

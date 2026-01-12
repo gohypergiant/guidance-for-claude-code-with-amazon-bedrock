@@ -43,6 +43,8 @@ def detect_provider_type_secure(domain: str) -> str:
             return "auth0"
         elif hostname_lower.endswith(".microsoftonline.com") or hostname_lower == "microsoftonline.com":
             return "azure"
+        elif hostname_lower.endswith(".microsoftonline.us") or hostname_lower == "microsoftonline.us":
+            return "azure"
         elif hostname_lower.endswith(".windows.net") or hostname_lower == "windows.net":
             return "azure"
         elif hostname_lower.endswith(".amazoncognito.com") or hostname_lower == "amazoncognito.com":
